@@ -1,0 +1,9 @@
+venv/
+.venv/
+__pycache__/
+*.pyc
+.DS_Store
+uploads/
+*.tmp
+.env
+.claude/settings.local.json
