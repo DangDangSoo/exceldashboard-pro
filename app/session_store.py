@@ -42,5 +42,9 @@ class SessionStore:
                     return entry.columns
             return None
 
+    def remove(self, dataset_id: str) -> None:
+        with self._lock:
+            self._entries.pop(dataset_id, None)
+
 
 session_store = SessionStore()

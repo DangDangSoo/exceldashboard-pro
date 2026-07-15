@@ -183,3 +183,17 @@ def get_saved_analysis(analysis_id: str) -> dict | None:
     with get_connection() as conn:
         row = conn.execute("SELECT * FROM saved_analyses WHERE id = ?", (analysis_id,)).fetchone()
         return _row_to_analysis_dict(row) if row is not None else None
+
+
+def delete_dataset(dataset_id: str) -> None:
+    """datasets 행 + 딸린 dataset_tags/saved_analyses까지 함께 정리한다.
+    FK에 ON DELETE CASCADE를 걸지 않았으므로 여기서 수동으로 지워야 고아 행이 안 남는다."""
+    with get_connection() as conn:
+        conn.execute("DELETE FROM saved_analyses WHERE dataset_id = ?", (dataset_id,))
+        conn.execute("DELETE FROM dataset_tags WHERE dataset_id = ?", (dataset_id,))
+        conn.execute("DELETE FROM datasets WHERE id = ?", (dataset_id,))
+
+
+def delete_saved_analysis(analysis_id: str) -> None:
+    with get_connection() as conn:
+        conn.execute("DELETE FROM saved_analyses WHERE id = ?", (analysis_id,))

@@ -78,6 +78,7 @@ async function loadDatasetIntoView(dataset) {
   el("aggregate-result").innerHTML = "";
   el("pivot-result").innerHTML = "";
   el("saved-analysis-view").innerHTML = "";
+  viewingAnalysisId = null;
   await Promise.all([loadStats(), loadRecommendations(), loadSavedAnalyses()]);
 }
 
@@ -268,8 +269,32 @@ function renderDatasetList(list) {
     openButton.addEventListener("click", () => openDataset(item.id));
     openTd.appendChild(openButton);
 
-    tr.append(nameTd, tagsTd, uploadedTd, sizeTd, openTd);
+    const deleteTd = document.createElement("td");
+    const deleteButton = document.createElement("button");
+    deleteButton.type = "button";
+    deleteButton.textContent = "삭제";
+    deleteButton.addEventListener("click", () => deleteDataset(item.id));
+    deleteTd.appendChild(deleteButton);
+
+    tr.append(nameTd, tagsTd, uploadedTd, sizeTd, openTd, deleteTd);
     tbody.appendChild(tr);
+  }
+}
+
+async function deleteDataset(datasetId) {
+  if (!confirm("정말 삭제하시겠습니까? 되돌릴 수 없습니다.")) return;
+  clearError();
+  try {
+    await requestJSON(`/api/datasets/${datasetId}`, { method: "DELETE" });
+    if (state.datasetId === datasetId) {
+      state.datasetId = null;
+      state.dataset = null;
+      el("dashboard").classList.add("hidden");
+      el("upload-status").textContent = "";
+    }
+    await loadDatasetList(el("dataset-tag-filter").value.trim());
+  } catch (err) {
+    showError(err.message);
   }
 }
 
@@ -758,7 +783,7 @@ function renderSavedAnalysesList(list) {
   if (list.length === 0) {
     const tr = document.createElement("tr");
     const td = document.createElement("td");
-    td.colSpan = 4;
+    td.colSpan = 5;
     td.textContent = "저장된 분석이 없습니다.";
     tr.appendChild(td);
     tbody.appendChild(tr);
@@ -784,8 +809,32 @@ function renderSavedAnalysesList(list) {
     viewButton.addEventListener("click", () => viewSavedAnalysis(item.id, item.title));
     viewTd.appendChild(viewButton);
 
-    tr.append(titleTd, kindTd, createdTd, viewTd);
+    const deleteTd = document.createElement("td");
+    const deleteButton = document.createElement("button");
+    deleteButton.type = "button";
+    deleteButton.textContent = "삭제";
+    deleteButton.addEventListener("click", () => deleteAnalysis(item.id));
+    deleteTd.appendChild(deleteButton);
+
+    tr.append(titleTd, kindTd, createdTd, viewTd, deleteTd);
     tbody.appendChild(tr);
+  }
+}
+
+let viewingAnalysisId = null;
+
+async function deleteAnalysis(analysisId) {
+  if (!confirm("정말 삭제하시겠습니까? 되돌릴 수 없습니다.")) return;
+  clearError();
+  try {
+    await requestJSON(`/api/datasets/${state.datasetId}/analyses/${analysisId}`, { method: "DELETE" });
+    if (viewingAnalysisId === analysisId) {
+      el("saved-analysis-view").innerHTML = "";
+      viewingAnalysisId = null;
+    }
+    await loadSavedAnalyses();
+  } catch (err) {
+    showError(err.message);
   }
 }
 
@@ -801,6 +850,7 @@ async function viewSavedAnalysis(analysisId, title) {
     }
     const blob = await res.blob();
     const url = URL.createObjectURL(blob);
+    viewingAnalysisId = analysisId;
 
     const card = document.createElement("div");
     card.className = "chart-card";

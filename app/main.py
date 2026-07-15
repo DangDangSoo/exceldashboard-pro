@@ -307,3 +307,24 @@ async def reproduce_analysis(dataset_id: str, analysis_id: str):
         png_bytes = render_pivot_chart(result)
 
     return Response(content=png_bytes, media_type="image/png")
+
+
+@app.delete("/api/datasets/{dataset_id}", status_code=204)
+async def delete_dataset(dataset_id: str):
+    if db.get_dataset(dataset_id) is None:
+        raise AppError("데이터셋을 찾을 수 없습니다.", status_code=404)
+
+    db.delete_dataset(dataset_id)
+    storage.delete_upload(dataset_id)
+    session_store.remove(dataset_id)
+    return Response(status_code=204)
+
+
+@app.delete("/api/datasets/{dataset_id}/analyses/{analysis_id}", status_code=204)
+async def delete_analysis(dataset_id: str, analysis_id: str):
+    record = db.get_saved_analysis(analysis_id)
+    if record is None or record["dataset_id"] != dataset_id:
+        raise AppError("저장된 분석을 찾을 수 없습니다.", status_code=404)
+
+    db.delete_saved_analysis(analysis_id)
+    return Response(status_code=204)
