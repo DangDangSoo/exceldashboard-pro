@@ -11,6 +11,7 @@ const DTYPE_ALLOWED_FOR_AXIS = {
 };
 const AGG_LABEL = { sum: "합계", mean: "평균", count: "개수", min: "최소", max: "최대" };
 const CATEGORY_DTYPES = ["categorical", "boolean"];
+const KIND_LABEL = { chart: "차트", aggregate: "그룹집계", pivot: "피벗" };
 
 let state = { datasetId: null, dataset: null };
 
@@ -76,7 +77,8 @@ async function loadDatasetIntoView(dataset) {
   refreshPivotBuilderOptions();
   el("aggregate-result").innerHTML = "";
   el("pivot-result").innerHTML = "";
-  await Promise.all([loadStats(), loadRecommendations()]);
+  el("saved-analysis-view").innerHTML = "";
+  await Promise.all([loadStats(), loadRecommendations(), loadSavedAnalyses()]);
 }
 
 function renderSummary(dataset) {
@@ -427,7 +429,9 @@ function addChartCard(blob, spec, label) {
   downloadLink.className = "download-button";
   downloadLink.textContent = "PNG 다운로드";
 
-  card.append(title, img, downloadLink);
+  const saveButton = createSaveAnalysisButton("chart", spec, label);
+
+  card.append(title, img, downloadLink, saveButton);
   el("chart-grid").prepend(card);
 }
 
@@ -570,7 +574,7 @@ async function generateAggregateChart(spec, container) {
     }
     const blob = await res.blob();
     const filename = `bar_${spec.group_by.map(sanitizeFilenamePart).join("_")}_${sanitizeFilenamePart(spec.value)}.png`;
-    appendChartImage(container, blob, filename);
+    appendChartImage(container, blob, filename, { kind: "aggregate", spec, label: aggregateLabel(spec) });
   } catch (err) {
     showAggregateError(err.message);
   }
@@ -676,13 +680,13 @@ async function generatePivotChart(spec, container) {
     }
     const blob = await res.blob();
     const filename = `pivot_${sanitizeFilenamePart(spec.rows)}_${sanitizeFilenamePart(spec.columns)}_${sanitizeFilenamePart(spec.value)}.png`;
-    appendChartImage(container, blob, filename);
+    appendChartImage(container, blob, filename, { kind: "pivot", spec, label: pivotLabel(spec) });
   } catch (err) {
     showPivotError(err.message);
   }
 }
 
-function appendChartImage(container, blob, filename) {
+function appendChartImage(container, blob, filename, saveInfo) {
   const url = URL.createObjectURL(blob);
   const wrap = document.createElement("div");
   wrap.className = "chart-card";
@@ -697,7 +701,129 @@ function appendChartImage(container, blob, filename) {
   link.textContent = "PNG 다운로드";
 
   wrap.append(img, link);
+  if (saveInfo) {
+    wrap.appendChild(createSaveAnalysisButton(saveInfo.kind, saveInfo.spec, saveInfo.label));
+  }
   container.appendChild(wrap);
+}
+
+function createSaveAnalysisButton(kind, spec, label) {
+  const button = document.createElement("button");
+  button.type = "button";
+  button.textContent = "분석 저장";
+  button.addEventListener("click", () => saveAnalysis(kind, spec, label, button));
+  return button;
+}
+
+async function saveAnalysis(kind, spec, label, buttonEl) {
+  clearError();
+  buttonEl.disabled = true;
+  buttonEl.textContent = "저장 중...";
+  try {
+    await requestJSON(`/api/datasets/${state.datasetId}/analyses`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ kind, spec, title: label }),
+    });
+    buttonEl.textContent = "저장됨";
+    await loadSavedAnalyses();
+  } catch (err) {
+    buttonEl.disabled = false;
+    buttonEl.textContent = "분석 저장";
+    showError(err.message);
+  }
+}
+
+function aggregateLabel(spec) {
+  return `그룹집계 · ${spec.group_by.join("+")} (${AGG_LABEL[spec.agg_func]} ${spec.value})`;
+}
+
+function pivotLabel(spec) {
+  return `피벗 · ${spec.rows}×${spec.columns} (${AGG_LABEL[spec.agg_func]} ${spec.value})`;
+}
+
+async function loadSavedAnalyses() {
+  try {
+    const list = await requestJSON(`/api/datasets/${state.datasetId}/analyses`);
+    renderSavedAnalysesList(list);
+  } catch (err) {
+    showError(err.message);
+  }
+}
+
+function renderSavedAnalysesList(list) {
+  const tbody = document.querySelector("#saved-analyses-table tbody");
+  tbody.innerHTML = "";
+
+  if (list.length === 0) {
+    const tr = document.createElement("tr");
+    const td = document.createElement("td");
+    td.colSpan = 4;
+    td.textContent = "저장된 분석이 없습니다.";
+    tr.appendChild(td);
+    tbody.appendChild(tr);
+    return;
+  }
+
+  for (const item of list) {
+    const tr = document.createElement("tr");
+
+    const titleTd = document.createElement("td");
+    titleTd.textContent = item.title;
+
+    const kindTd = document.createElement("td");
+    kindTd.textContent = KIND_LABEL[item.kind] || item.kind;
+
+    const createdTd = document.createElement("td");
+    createdTd.textContent = new Date(item.created_at).toLocaleString();
+
+    const viewTd = document.createElement("td");
+    const viewButton = document.createElement("button");
+    viewButton.type = "button";
+    viewButton.textContent = "보기";
+    viewButton.addEventListener("click", () => viewSavedAnalysis(item.id, item.title));
+    viewTd.appendChild(viewButton);
+
+    tr.append(titleTd, kindTd, createdTd, viewTd);
+    tbody.appendChild(tr);
+  }
+}
+
+async function viewSavedAnalysis(analysisId, title) {
+  clearError();
+  const view = el("saved-analysis-view");
+  view.innerHTML = "";
+  try {
+    const res = await fetch(`/api/datasets/${state.datasetId}/analyses/${analysisId}/chart`);
+    if (!res.ok) {
+      const body = await res.json().catch(() => ({}));
+      throw new Error(body.detail || `분석을 불러오지 못했습니다 (HTTP ${res.status})`);
+    }
+    const blob = await res.blob();
+    const url = URL.createObjectURL(blob);
+
+    const card = document.createElement("div");
+    card.className = "chart-card";
+
+    const titleEl = document.createElement("div");
+    titleEl.className = "chart-card-title";
+    titleEl.textContent = title;
+
+    const img = document.createElement("img");
+    img.src = url;
+    img.alt = title;
+
+    const downloadLink = document.createElement("a");
+    downloadLink.href = url;
+    downloadLink.download = `${sanitizeFilenamePart(title)}.png`;
+    downloadLink.className = "download-button";
+    downloadLink.textContent = "PNG 다운로드";
+
+    card.append(titleEl, img, downloadLink);
+    view.appendChild(card);
+  } catch (err) {
+    showError(err.message);
+  }
 }
 
 function showPivotError(message) {

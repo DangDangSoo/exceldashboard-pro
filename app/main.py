@@ -10,6 +10,7 @@ from fastapi import FastAPI, Form, Request, Response, UploadFile
 from fastapi.responses import HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
+from pydantic import ValidationError
 
 from app import db, storage
 from app.core.aggregate import group_aggregate, pivot_table
@@ -27,6 +28,8 @@ from app.models import (
     DatasetSummary,
     PivotResult,
     PivotSpec,
+    SaveAnalysisRequest,
+    SavedAnalysis,
     StatsResponse,
     TagsUpdateRequest,
     TypeCorrectionRequest,
@@ -34,6 +37,7 @@ from app.models import (
 from app.session_store import SessionEntry, session_store
 
 PREVIEW_ROWS = 20
+SPEC_MODEL_BY_KIND = {"chart": ChartSpec, "aggregate": AggregateSpec, "pivot": PivotSpec}
 
 app = FastAPI(title="Excel2Dashboard (Basic) — v1.0")
 app.mount("/static", StaticFiles(directory="static"), name="static")
@@ -132,19 +136,11 @@ async def list_datasets(tag: str | None = None):
     return [DatasetSummary(**row) for row in rows]
 
 
-@app.get("/api/datasets/{dataset_id}", response_model=Dataset)
-async def get_dataset(dataset_id: str):
+def _load_or_reload_entry(dataset_id: str) -> SessionEntry:
+    """세션 캐시에 있으면 그대로, 없으면 DB+디스크에서 복원(Day1 재호출 로직)."""
     entry = session_store.get(dataset_id)
     if entry is not None:
-        return Dataset(
-            id=dataset_id,
-            filename=entry.filename,
-            row_count=entry.df.shape[0],
-            col_count=entry.df.shape[1],
-            columns=entry.columns,
-            preview=dataframe_preview(entry.df, PREVIEW_ROWS),
-            tags=db.get_tags(dataset_id),
-        )
+        return entry
 
     row = db.get_dataset(dataset_id)
     if row is None:
@@ -156,16 +152,21 @@ async def get_dataset(dataset_id: str):
 
     content = storage.read_upload(file_path)
     df = parse_file(row["filename"], content)
-    columns = row["columns"]
-    session_store.put(dataset_id, SessionEntry(df=df, filename=row["filename"], columns=columns))
+    entry = SessionEntry(df=df, filename=row["filename"], columns=row["columns"])
+    session_store.put(dataset_id, entry)
+    return entry
 
+
+@app.get("/api/datasets/{dataset_id}", response_model=Dataset)
+async def get_dataset(dataset_id: str):
+    entry = _load_or_reload_entry(dataset_id)
     return Dataset(
         id=dataset_id,
-        filename=row["filename"],
-        row_count=df.shape[0],
-        col_count=df.shape[1],
-        columns=columns,
-        preview=dataframe_preview(df, PREVIEW_ROWS),
+        filename=entry.filename,
+        row_count=entry.df.shape[0],
+        col_count=entry.df.shape[1],
+        columns=entry.columns,
+        preview=dataframe_preview(entry.df, PREVIEW_ROWS),
         tags=db.get_tags(dataset_id),
     )
 
@@ -251,4 +252,58 @@ async def pivot_chart(dataset_id: str, spec: PivotSpec):
     entry = _get_entry_or_404(dataset_id)
     result = pivot_table(entry.df, entry.columns, spec)
     png_bytes = render_pivot_chart(result)
+    return Response(content=png_bytes, media_type="image/png")
+
+
+@app.post("/api/datasets/{dataset_id}/analyses", response_model=SavedAnalysis)
+async def save_analysis(dataset_id: str, body: SaveAnalysisRequest):
+    if db.get_dataset(dataset_id) is None:
+        raise AppError("데이터셋을 찾을 수 없습니다.", status_code=404)
+
+    spec_cls = SPEC_MODEL_BY_KIND[body.kind]
+    try:
+        spec_obj = spec_cls(**body.spec)
+    except ValidationError as e:
+        raise AppError(f"저장할 분석 스펙이 올바르지 않습니다: {e}")
+
+    analysis_id = str(uuid.uuid4())
+    created_at = datetime.now(timezone.utc).isoformat()
+    spec_dict = spec_obj.model_dump()
+    db.insert_saved_analysis(analysis_id, dataset_id, body.kind, body.title, spec_dict, created_at)
+
+    return SavedAnalysis(
+        id=analysis_id,
+        dataset_id=dataset_id,
+        kind=body.kind,
+        title=body.title,
+        spec=spec_dict,
+        created_at=created_at,
+    )
+
+
+@app.get("/api/datasets/{dataset_id}/analyses", response_model=list[SavedAnalysis])
+async def list_analyses(dataset_id: str):
+    return [SavedAnalysis(**row) for row in db.list_saved_analyses(dataset_id)]
+
+
+@app.get("/api/datasets/{dataset_id}/analyses/{analysis_id}/chart")
+async def reproduce_analysis(dataset_id: str, analysis_id: str):
+    entry = _load_or_reload_entry(dataset_id)
+
+    record = db.get_saved_analysis(analysis_id)
+    if record is None or record["dataset_id"] != dataset_id:
+        raise AppError("저장된 분석을 찾을 수 없습니다.", status_code=404)
+
+    if record["kind"] == "chart":
+        spec = ChartSpec(**record["spec"])
+        png_bytes = render_chart(entry.df, entry.columns, spec)
+    elif record["kind"] == "aggregate":
+        agg_spec = AggregateSpec(**record["spec"])
+        result = group_aggregate(entry.df, entry.columns, agg_spec)
+        png_bytes = render_aggregate_chart(result)
+    else:
+        pivot_spec = PivotSpec(**record["spec"])
+        result = pivot_table(entry.df, entry.columns, pivot_spec)
+        png_bytes = render_pivot_chart(result)
+
     return Response(content=png_bytes, media_type="image/png")

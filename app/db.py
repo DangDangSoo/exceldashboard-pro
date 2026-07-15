@@ -29,6 +29,14 @@ CREATE TABLE IF NOT EXISTS dataset_tags (
     tag TEXT NOT NULL,
     PRIMARY KEY (dataset_id, tag)
 );
+CREATE TABLE IF NOT EXISTS saved_analyses (
+    id TEXT PRIMARY KEY,
+    dataset_id TEXT NOT NULL REFERENCES datasets(id),
+    kind TEXT NOT NULL,
+    title TEXT NOT NULL,
+    spec_json TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
 """
 
 
@@ -136,3 +144,42 @@ def list_datasets(tag: str | None = None) -> list[dict]:
         d["tags"] = get_tags(d["id"])
         result.append(d)
     return result
+
+
+def _row_to_analysis_dict(row: sqlite3.Row) -> dict:
+    d = dict(row)
+    d["spec"] = json.loads(d.pop("spec_json"))
+    return d
+
+
+def insert_saved_analysis(
+    analysis_id: str,
+    dataset_id: str,
+    kind: str,
+    title: str,
+    spec: dict,
+    created_at: str,
+) -> None:
+    with get_connection() as conn:
+        conn.execute(
+            """
+            INSERT INTO saved_analyses (id, dataset_id, kind, title, spec_json, created_at)
+            VALUES (?, ?, ?, ?, ?, ?)
+            """,
+            (analysis_id, dataset_id, kind, title, json.dumps(spec), created_at),
+        )
+
+
+def list_saved_analyses(dataset_id: str) -> list[dict]:
+    with get_connection() as conn:
+        rows = conn.execute(
+            "SELECT * FROM saved_analyses WHERE dataset_id = ? ORDER BY created_at DESC",
+            (dataset_id,),
+        ).fetchall()
+    return [_row_to_analysis_dict(row) for row in rows]
+
+
+def get_saved_analysis(analysis_id: str) -> dict | None:
+    with get_connection() as conn:
+        row = conn.execute("SELECT * FROM saved_analyses WHERE id = ?", (analysis_id,)).fetchone()
+        return _row_to_analysis_dict(row) if row is not None else None

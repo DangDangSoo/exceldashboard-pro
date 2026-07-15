@@ -147,3 +147,27 @@ class PivotResult(BaseModel):
     row_labels: list[str]
     column_labels: list[str]
     cells: list[list[Optional[float]]]
+
+
+AnalysisKind = Literal["chart", "aggregate", "pivot"]
+
+
+class SaveAnalysisRequest(BaseModel):
+    """
+    저장할 분석 스펙 요청. spec을 dict로 받는 이유: ChartSpec/AggregateSpec/PivotSpec
+    3종을 discriminated union으로 받으려면 기존 Spec 모델에 필드를 더해야 하는데,
+    이음새 원칙(기존 필드 의미 변경 금지)을 지키기 위해 라우터에서 kind를 보고
+    올바른 Spec 클래스로 재구성해 검증한다.
+    """
+    kind: AnalysisKind
+    spec: dict
+    title: str
+
+
+class SavedAnalysis(BaseModel):
+    id: str
+    dataset_id: str
+    kind: AnalysisKind
+    title: str
+    spec: dict
+    created_at: str
