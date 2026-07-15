@@ -47,23 +47,13 @@ el("upload-form").addEventListener("submit", async (e) => {
 
   const formData = new FormData();
   formData.append("file", fileInput.files[0]);
+  formData.append("tags", el("tags-input").value);
 
   try {
     const dataset = await requestJSON("/api/upload", { method: "POST", body: formData });
-    state.datasetId = dataset.id;
-    state.dataset = dataset;
     el("upload-status").textContent = `업로드 완료: ${dataset.filename}`;
-    el("dashboard").classList.remove("hidden");
-    renderSummary(dataset);
-    renderTypesTable(dataset);
-    renderPreviewTable(dataset);
-    resetChartGrid();
-    refreshChartBuilderOptions();
-    refreshAggregateBuilderOptions();
-    refreshPivotBuilderOptions();
-    el("aggregate-result").innerHTML = "";
-    el("pivot-result").innerHTML = "";
-    await Promise.all([loadStats(), loadRecommendations()]);
+    loadDatasetIntoView(dataset);
+    await loadDatasetList();
   } catch (err) {
     el("upload-status").textContent = "";
     el("dashboard").classList.add("hidden");
@@ -72,6 +62,22 @@ el("upload-form").addEventListener("submit", async (e) => {
     button.disabled = false;
   }
 });
+
+async function loadDatasetIntoView(dataset) {
+  state.datasetId = dataset.id;
+  state.dataset = dataset;
+  el("dashboard").classList.remove("hidden");
+  renderSummary(dataset);
+  renderTypesTable(dataset);
+  renderPreviewTable(dataset);
+  resetChartGrid();
+  refreshChartBuilderOptions();
+  refreshAggregateBuilderOptions();
+  refreshPivotBuilderOptions();
+  el("aggregate-result").innerHTML = "";
+  el("pivot-result").innerHTML = "";
+  await Promise.all([loadStats(), loadRecommendations()]);
+}
 
 function renderSummary(dataset) {
   el("summary-content").innerHTML = `
@@ -203,6 +209,103 @@ function renderPreviewTable(dataset) {
     tbody.appendChild(tr);
   }
 }
+
+// --- 저장된 데이터셋 목록 · 태그 · 재호출 ---
+
+async function loadDatasetList(tag) {
+  try {
+    const query = tag ? `?tag=${encodeURIComponent(tag)}` : "";
+    const list = await requestJSON(`/api/datasets${query}`);
+    renderDatasetList(list);
+  } catch (err) {
+    showError(err.message);
+  }
+}
+
+function renderDatasetList(list) {
+  const tbody = document.querySelector("#dataset-list-table tbody");
+  tbody.innerHTML = "";
+
+  if (list.length === 0) {
+    const tr = document.createElement("tr");
+    const td = document.createElement("td");
+    td.colSpan = 5;
+    td.textContent = "저장된 데이터셋이 없습니다.";
+    tr.appendChild(td);
+    tbody.appendChild(tr);
+    return;
+  }
+
+  for (const item of list) {
+    const tr = document.createElement("tr");
+
+    const nameTd = document.createElement("td");
+    nameTd.textContent = item.filename;
+
+    const tagsTd = document.createElement("td");
+    const tagsInput = document.createElement("input");
+    tagsInput.type = "text";
+    tagsInput.value = item.tags.join(", ");
+    tagsInput.placeholder = "태그(콤마로 구분)";
+    const tagsSaveButton = document.createElement("button");
+    tagsSaveButton.type = "button";
+    tagsSaveButton.textContent = "태그 저장";
+    tagsSaveButton.addEventListener("click", () => saveDatasetTags(item.id, tagsInput.value));
+    tagsTd.append(tagsInput, tagsSaveButton);
+
+    const uploadedTd = document.createElement("td");
+    uploadedTd.textContent = new Date(item.uploaded_at).toLocaleString();
+
+    const sizeTd = document.createElement("td");
+    sizeTd.textContent = `${item.row_count.toLocaleString()} / ${item.col_count.toLocaleString()}`;
+
+    const openTd = document.createElement("td");
+    const openButton = document.createElement("button");
+    openButton.type = "button";
+    openButton.textContent = "열기";
+    openButton.addEventListener("click", () => openDataset(item.id));
+    openTd.appendChild(openButton);
+
+    tr.append(nameTd, tagsTd, uploadedTd, sizeTd, openTd);
+    tbody.appendChild(tr);
+  }
+}
+
+async function openDataset(datasetId) {
+  clearError();
+  try {
+    const dataset = await requestJSON(`/api/datasets/${datasetId}`);
+    el("upload-status").textContent = `불러옴: ${dataset.filename}`;
+    await loadDatasetIntoView(dataset);
+  } catch (err) {
+    showError(err.message);
+  }
+}
+
+async function saveDatasetTags(datasetId, rawTags) {
+  clearError();
+  try {
+    await requestJSON(`/api/datasets/${datasetId}/tags`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ tags: rawTags.split(",") }),
+    });
+    await loadDatasetList(el("dataset-tag-filter").value.trim());
+  } catch (err) {
+    showError(err.message);
+  }
+}
+
+el("dataset-filter-button").addEventListener("click", () => {
+  loadDatasetList(el("dataset-tag-filter").value.trim());
+});
+
+el("dataset-filter-clear-button").addEventListener("click", () => {
+  el("dataset-tag-filter").value = "";
+  loadDatasetList();
+});
+
+loadDatasetList();
 
 function fmt(value) {
   return value === null || value === undefined ? "-" : value;

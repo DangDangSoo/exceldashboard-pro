@@ -12,9 +12,29 @@
   </header>
 
   <main>
+    <section id="dataset-list-section" class="card">
+      <h2>저장된 데이터셋</h2>
+      <div class="builder-row">
+        <label>태그로 모아보기
+          <input type="text" id="dataset-tag-filter" placeholder="예: 매출" />
+        </label>
+        <button type="button" id="dataset-filter-button">필터</button>
+        <button type="button" id="dataset-filter-clear-button">전체보기</button>
+      </div>
+      <div class="table-scroll">
+        <table id="dataset-list-table">
+          <thead>
+            <tr><th>파일명</th><th>태그</th><th>업로드일</th><th>행/열</th><th></th></tr>
+          </thead>
+          <tbody></tbody>
+        </table>
+      </div>
+    </section>
+
     <section id="upload-section" class="card">
       <form id="upload-form">
         <input type="file" id="file-input" name="file" accept=".xlsx,.xls,.csv" required />
+        <input type="text" id="tags-input" placeholder="태그(콤마로 구분, 예: 매출,2024년)" />
         <button type="submit" id="upload-button">업로드</button>
       </form>
       <div id="upload-status"></div>

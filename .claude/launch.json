@@ -1,0 +1,11 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "excel2dashboard-pro",
+      "runtimeExecutable": "/Users/sooryongkai/Desktop/VibeCoding/study02/exceldashboard-pro/venv/bin/python",
+      "runtimeArgs": ["-m", "uvicorn", "app.main:app", "--reload", "--port", "8000"],
+      "port": 8000
+    }
+  ]
+}

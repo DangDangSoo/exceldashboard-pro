@@ -23,6 +23,21 @@ class Dataset(BaseModel):
     col_count: int
     columns: list[ColumnMeta]
     preview: list[dict]
+    tags: list[str] = Field(default_factory=list)
+
+
+class DatasetSummary(BaseModel):
+    """저장된 데이터셋 목록(GET /api/datasets) 응답 단위."""
+    id: str
+    filename: str
+    tags: list[str]
+    row_count: int
+    col_count: int
+    uploaded_at: str
+
+
+class TagsUpdateRequest(BaseModel):
+    tags: list[str]
 
 
 class TypeCorrectionRequest(BaseModel):

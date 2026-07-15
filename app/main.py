@@ -3,12 +3,15 @@ FastAPI 라우터. 이음새 원칙 #1: 여기는 core 모듈 호출만 하고,
 파싱/타입판별/통계 로직 자체는 절대 여기 두지 않는다.
 """
 import uuid
+from datetime import datetime, timezone
+from pathlib import Path
 
-from fastapi import FastAPI, Request, Response, UploadFile
+from fastapi import FastAPI, Form, Request, Response, UploadFile
 from fastapi.responses import HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
+from app import db, storage
 from app.core.aggregate import group_aggregate, pivot_table
 from app.core.charts import recommend_charts, render_aggregate_chart, render_chart, render_pivot_chart
 from app.core.errors import AppError
@@ -21,9 +24,11 @@ from app.models import (
     ChartRecommendation,
     ChartSpec,
     Dataset,
+    DatasetSummary,
     PivotResult,
     PivotSpec,
     StatsResponse,
+    TagsUpdateRequest,
     TypeCorrectionRequest,
 )
 from app.session_store import SessionEntry, session_store
@@ -54,14 +59,32 @@ async def index(request: Request):
     return templates.TemplateResponse("index.html", {"request": request})
 
 
+def _split_tags(raw: str | None) -> list[str]:
+    return raw.split(",") if raw else []
+
+
 @app.post("/api/upload", response_model=Dataset)
-async def upload(file: UploadFile):
+async def upload(file: UploadFile, tags: str | None = Form(None)):
     content = await file.read()
     df = parse_file(file.filename or "", content)
     columns = infer_types(df)
 
     dataset_id = str(uuid.uuid4())
     session_store.put(dataset_id, SessionEntry(df=df, filename=file.filename or "", columns=columns))
+
+    file_path = storage.save_upload(dataset_id, file.filename or "", content)
+    tag_list = _split_tags(tags)
+    uploaded_at = datetime.now(timezone.utc).isoformat()
+    db.insert_dataset(
+        dataset_id,
+        file.filename or "",
+        str(file_path),
+        df.shape[0],
+        df.shape[1],
+        columns,
+        uploaded_at,
+        tag_list,
+    )
 
     return Dataset(
         id=dataset_id,
@@ -70,6 +93,7 @@ async def upload(file: UploadFile):
         col_count=df.shape[1],
         columns=columns,
         preview=dataframe_preview(df, PREVIEW_ROWS),
+        tags=db.get_tags(dataset_id),
     )
 
 
@@ -88,6 +112,9 @@ async def correct_column_type(dataset_id: str, body: TypeCorrectionRequest):
         if col_meta.name == body.column:
             col_meta.missing_rate = missing_rate_for(entry.df[body.column], body.dtype)
 
+    # 교정 이력을 DB에도 반영 — 재호출 후에도 유지되도록 (Pro PRD 완료기준 #2).
+    db.update_columns(dataset_id, updated_columns)
+
     return Dataset(
         id=dataset_id,
         filename=entry.filename,
@@ -95,6 +122,69 @@ async def correct_column_type(dataset_id: str, body: TypeCorrectionRequest):
         col_count=entry.df.shape[1],
         columns=updated_columns,
         preview=dataframe_preview(entry.df, PREVIEW_ROWS),
+        tags=db.get_tags(dataset_id),
+    )
+
+
+@app.get("/api/datasets", response_model=list[DatasetSummary])
+async def list_datasets(tag: str | None = None):
+    rows = db.list_datasets(tag=tag)
+    return [DatasetSummary(**row) for row in rows]
+
+
+@app.get("/api/datasets/{dataset_id}", response_model=Dataset)
+async def get_dataset(dataset_id: str):
+    entry = session_store.get(dataset_id)
+    if entry is not None:
+        return Dataset(
+            id=dataset_id,
+            filename=entry.filename,
+            row_count=entry.df.shape[0],
+            col_count=entry.df.shape[1],
+            columns=entry.columns,
+            preview=dataframe_preview(entry.df, PREVIEW_ROWS),
+            tags=db.get_tags(dataset_id),
+        )
+
+    row = db.get_dataset(dataset_id)
+    if row is None:
+        raise AppError("데이터셋을 찾을 수 없습니다.", status_code=404)
+
+    file_path = Path(row["file_path"])
+    if not file_path.exists():
+        raise AppError("원본 파일을 찾을 수 없습니다. 다시 업로드해주세요.", status_code=404)
+
+    content = storage.read_upload(file_path)
+    df = parse_file(row["filename"], content)
+    columns = row["columns"]
+    session_store.put(dataset_id, SessionEntry(df=df, filename=row["filename"], columns=columns))
+
+    return Dataset(
+        id=dataset_id,
+        filename=row["filename"],
+        row_count=df.shape[0],
+        col_count=df.shape[1],
+        columns=columns,
+        preview=dataframe_preview(df, PREVIEW_ROWS),
+        tags=db.get_tags(dataset_id),
+    )
+
+
+@app.put("/api/datasets/{dataset_id}/tags", response_model=DatasetSummary)
+async def update_tags(dataset_id: str, body: TagsUpdateRequest):
+    row = db.get_dataset(dataset_id)
+    if row is None:
+        raise AppError("데이터셋을 찾을 수 없습니다.", status_code=404)
+
+    db.set_tags(dataset_id, body.tags)
+
+    return DatasetSummary(
+        id=dataset_id,
+        filename=row["filename"],
+        tags=db.get_tags(dataset_id),
+        row_count=row["row_count"],
+        col_count=row["col_count"],
+        uploaded_at=row["uploaded_at"],
     )
 
 

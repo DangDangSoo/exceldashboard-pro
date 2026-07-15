@@ -97,6 +97,11 @@ th { background: #f0f1f4; }
 
 .table-scroll { overflow-x: auto; }
 
+#dataset-list-table td input[type="text"] {
+  width: 160px;
+  margin-right: 0.4rem;
+}
+
 select { padding: 0.2rem 0.4rem; }
 
 .summary-grid {
